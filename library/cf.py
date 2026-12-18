@@ -11,12 +11,13 @@ db_port='3306'
 # 모의 투자 계좌번호를 넣는다. 모의 투자 계좌는 3개월에 한번씩 만료 되기 때문에 3개월 이용 후 재신청 하게 되면 계좌 번호가 변경된다.
 # 이때 계정이 존재 하지 않는다!!! 는 에러가 뜰텐데 그때 변경 된 계좌번호를 다시 아래 imi1_account 변수에 넣으면 된다.
 # 계좌 번호 쉽게 알아보는법:  콘솔창에 보면 상단 부분에 로그로 "계좌번호 :  " 옆에 출력이 된다
-imi1_accout = "8133565811" # [모의투자 계좌번호를 넣어주세요. 주의! 10자리 계좌번호입니다. 모의투자는 8자리 계좌번호 뒤에 11, 실전은 10이 붙어 있음]
+imi1_accout = "8139779911" # [모의투자 계좌번호를 넣어주세요. 주의! 10자리 계좌번호입니다. 모의투자는 8자리 계좌번호 뒤에 11, 실전은 10이 붙어 있음]
 
 # imi1_simul_num은 알고리즘의 번호이다. 새로운 알고리즘으로 새롭게 database를 구축해서 운영하고 싶을 경우 번호를 2, 3, 4 ... 순차적으로 올려 주면 된다.
 # simul_num=4/5/6은 모두 jackbot4_imi1 DB를 공유한다.
-# simul_num=11 → jackbot6_imi1 (A+B+E 혼합, 2026-08-31~)
-imi1_simul_num=11
+# simul_num=11 → jackbot6_imi1 (A+B+E 혼합, 2026-08-31~2026-12-10)
+# simul_num=12 → jackbot12_imi1 (실전 기록 기반 E+A+B, 모의계좌 리셋 2026-12-11~)
+imi1_simul_num=12
 imi1_db_name = ("jackbot4_imi1" if imi1_simul_num in (4, 5, 6)
                 else "jackbot5_imi1" if imi1_simul_num == 10
                 else "jackbot6_imi1" if imi1_simul_num == 11
@@ -119,6 +120,7 @@ v6_min_score_b = 100  # B V4 scoring 최소 점수 (110→100으로 완화, 거�
 # B: ReversalStrategyV4 (scoring, sim=8과 동일)
 v7_min_opt_a   = 5    # A: 5/5 전부 통과 (사실상 auto_reject가 처리)
 v7_min_score_b = 100  # B: sim=8과 동일
+
 
 # ===== Strategy E (simul_num=10) — 가치투자/장기투자 =====
 # DART 재무 데이터 기반 우량기업 선별 (ROE≥15%, 영업이익률≥10%, 부채비율≤150%)

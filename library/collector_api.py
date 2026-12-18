@@ -563,25 +563,48 @@ class collector_api():
     def collect_nasdaq_index(self):
         """Yahoo Finance v8 API로 NASDAQ/SOX 지수 최신 데이터 수집
         → daily_craw DB의 nasdaq_index, sox_index 테이블에 저장.
-        최근 10일치 pull 후 신규 날짜만 삽입 (yfinance 미사용 — requests만 사용).
+        마지막 저장일 7일 전부터 pull 후 신규 날짜만 삽입 → 며칠 빠져도 다음 실행에서 자동으로 메워진다.
+        (yfinance 미사용 — requests만 사용)
         """
         import datetime as _dt
+        import time as _time
         import pandas as pd
         import requests as _req
 
         engine_craw = self.open_api.engine_daily_craw
         end_ts   = int((_dt.datetime.now() + _dt.timedelta(days=1)).timestamp())
-        start_ts = int((_dt.datetime.now() - _dt.timedelta(days=10)).timestamp())
         headers  = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
 
         for ticker, table_name in [('^IXIC', 'nasdaq_index'), ('^SOX', 'sox_index')]:
             try:
+                start_dt = _dt.datetime.now() - _dt.timedelta(days=10)
+                try:
+                    last = engine_craw.execute(f"SELECT MAX(date) FROM `{table_name}`").fetchone()[0]
+                    if last:
+                        start_dt = min(start_dt, _dt.datetime.strptime(str(last)[:8], '%Y%m%d') - _dt.timedelta(days=7))
+                        start_dt = max(start_dt, _dt.datetime.now() - _dt.timedelta(days=400))
+                except Exception:
+                    pass
+                start_ts = int(start_dt.timestamp())
                 encoded = ticker.replace('^', '%5E')
-                url = (f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded}"
-                       f"?period1={start_ts}&period2={end_ts}&interval=1d")
-                resp = _req.get(url, headers=headers, timeout=30)
-                resp.raise_for_status()
-                result = resp.json()['chart']['result'][0]
+                # 일시 장애로 하루치가 통째로 빠지지 않도록: 서버 2곳 × 최대 3회 재시도
+                result, _last_err = None, None
+                for _attempt in range(3):
+                    for _host in ('query1', 'query2'):
+                        try:
+                            url = (f"https://{_host}.finance.yahoo.com/v8/finance/chart/{encoded}"
+                                   f"?period1={start_ts}&period2={end_ts}&interval=1d")
+                            resp = _req.get(url, headers=headers, timeout=30)
+                            resp.raise_for_status()
+                            result = resp.json()['chart']['result'][0]
+                            break
+                        except Exception as _e:
+                            _last_err = _e
+                    if result is not None:
+                        break
+                    _time.sleep(3 * (_attempt + 1))
+                if result is None:
+                    raise RuntimeError(f"3회 재시도 실패: {_last_err}")
                 timestamps = result['timestamp']
                 q = result['indicators']['quote'][0]
 
@@ -608,6 +631,20 @@ class collector_api():
 
             except Exception as e:
                 logger.warning(f"collect_nasdaq_index [{ticker}] 실패: {e}")
+
+        # 수집 후 최신 여부 확인 — 2026-06-12~12월처럼 조용히 멈추는 일 방지
+        try:
+            _last = str(engine_craw.execute("SELECT MAX(date) FROM nasdaq_index").fetchone()[0])[:8]
+            _lag = (_dt.datetime.now() - _dt.datetime.strptime(_last, '%Y%m%d')).days
+            if _lag > 4:
+                _msg = (f"🚨 NASDAQ 데이터 정지: nasdaq_index 마지막 날짜 {_last} ({_lag}일 전). "
+                        f"sim=12 나스닥 게이트가 꺼진 상태로 매매됩니다 — 인터넷/Yahoo 응답 확인 필요")
+                logger.error(_msg)
+                print(_msg, flush=True)
+            else:
+                logger.info(f"NASDAQ 데이터 정상: 마지막 {_last} ({_lag}일 전)")
+        except Exception as e:
+            logger.error(f"🚨 nasdaq_index 최신 여부 확인 실패: {e}")
 
     def collect_stock_fundamental(self):
         """OPT10001 (주식기본정보요청)으로 전 종목 펀더멘털 수집
@@ -753,12 +790,13 @@ class collector_api():
         # simul_num=4/5/6: BreakoutStrategyV3/ReversalStrategyV3 (buy_list_num=22)
         # simul_num=10:    Strategy E / ValueStrategyE       (buy_list_num=23)
         # simul_num=11:    A+B+E 혼합                        (buy_list_num=24)
+        # simul_num=12:    E+A+B (실전 기록 검토 반영)          (buy_list_num=25)
         # → simulator_func_mysql.db_to_realtime_daily_buy_list() 내부 num 분기에서 처리
-        if self.open_api.simul_num in (4, 5, 6, 10, 11):
+        if self.open_api.simul_num in (4, 5, 6, 10, 11, 12):
             from library.utils import get_latest_complete_date
             label = {4: 'Strategy A (Breakout)', 5: 'Strategy B (Reversal)',
                      6: 'Strategy A+B (sim=6)', 10: 'Strategy E (ValueE)',
-                     11: 'Strategy A+B+E (sim=11)'}
+                     11: 'Strategy A+B+E (sim=11)', 12: 'Strategy E+A+B (sim=12)'}
             print(f"\n🚀 [{label.get(self.open_api.simul_num, str(self.open_api.simul_num))}] 스코어링 시작")
             self.open_api.sf.get_date_for_simul()
             target_date = get_latest_complete_date(self.open_api.sf.date_rows)
@@ -1370,6 +1408,12 @@ class collector_api():
             return False
 
     def daily_buy_list_check(self):
+        # 날짜 테이블의 nasdaq_1d_ret/nasdaq_5d_ret 은 생성 시점의 nasdaq_index 로 채워지므로 먼저 수집한다.
+        # (2026-06-12 이후 호출부가 없어 값이 고정됐던 문제 수정 — Kiwoom API 불필요, 실패해도 진행)
+        try:
+            self.collect_nasdaq_index()
+        except Exception as e:
+            logger.warning(f"NASDAQ 수집 실패 (무시하고 계속): {e}")
         # dbl 에서 가져온다
         self.dbl.daily_buy_list()
         logger.debug("daily_buy_list success !!!")

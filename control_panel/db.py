@@ -17,7 +17,7 @@ from library.cf import (
 )
 
 # 현재 운영 중인 전략 목록 (simul_num 기반 자동 감지)
-STRATEGY_LIST = ['전체', 'A', 'B', 'D', 'E'] if SIMUL_NUM == 11 else ['전체', 'A', 'B', 'D']
+STRATEGY_LIST = ['전체', 'A', 'B', 'D', 'E'] if SIMUL_NUM in (11, 12) else ['전체', 'A', 'B', 'D']
 # sim=11: 조건형(binary), sim=6: 점수형(numeric)
 SCORE_IS_BINARY = SIMUL_NUM == 11
 

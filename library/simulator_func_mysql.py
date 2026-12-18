@@ -382,6 +382,30 @@ class simulator_func_mysql:
             self.invest_limit_rate = 1.02
             self.invest_min_limit_rate = 0.97
 
+        elif self.simul_num == 12:
+            # Strategy E+A+B — 실전 모의 9개월 기록 검토 반영 (library/strategy_sim12.py, 2026-12-11)
+            # A: BreakoutV3 총점>=110 (sim=6 A) / B: ReversalV3 + 거래량·MACD·회복속도 감점 전환, >=77
+            # 공통 제외: 5일 +15% 급등 직후 / 거래량 5일÷20일>=1.8 / ATR>=6.8%
+            # 나스닥: BEAR → A·B 중단, OVERHEAT → A 중단 (데이터 오래되면 경고 후 게이트 미적용)
+            # 실전 트레이더: 09:05 이전 매수 안 함 / 현재가가 전일 종가 +2% 초과면 매수 안 함
+            # E: sim=11과 동일 (KOSPI MA120 게이트) / 매도: sim=11과 동일 (실전 exit_strategy, 백테스트 sell=51)
+            self.simul_start_date = "20230103"
+            self.use_min = False
+            self.only_nine_buy = False
+            self.db_to_realtime_daily_buy_list_num = 25
+            self.sell_list_num = 51
+            self.start_invest_price = 10_000_000
+            self.invest_unit = self._resolve_invest_unit(self.start_invest_price)
+            self.limit_money = 300_000
+            self.sell_point = 6
+            self.losscut_point = -5
+            self.time_stop_days = 20
+            self.max_positions    = 999
+            self.max_positions_ab = 999
+            self.max_positions_e  = 999
+            self.invest_limit_rate = 1.02
+            self.invest_min_limit_rate = 0.97
+
         # ==================== 기존 전략 (20번대로 이동) ====================
 
         elif self.simul_num == 21:
@@ -884,8 +908,8 @@ class simulator_func_mysql:
                 logger.debug("composite_score 없음, code 정렬로 폴백: %s", sql)
                 self.df_realtime_daily_buy_list = pd.read_sql(sql, self.engine_simulator)
             logger.debug("Query returned %d rows", len(self.df_realtime_daily_buy_list))
-        elif self.simul_num in (4, 5, 6, 7, 8, 9, 10, 11):
-            # simul_num=4~11: strategy_type 컬럼 포함 — pd.read_sql로 전체 읽기
+        elif self.simul_num in (4, 5, 6, 7, 8, 9, 10, 11, 12):
+            # simul_num=4~12: strategy_type 컬럼 포함 — pd.read_sql로 전체 읽기
             import pandas as pd
             sql = "select * from realtime_daily_buy_list where check_item = '0' order by composite_score desc, code"
             logger.debug("SQL query (sim=4~10): %s", sql)
@@ -2158,13 +2182,21 @@ class simulator_func_mysql:
             _n_e_final  = sum(1 for x in combined if isinstance(x, dict) and x.get('strategy_type') == 'E')
             logger.debug(f"[num=24] 최종 매수 후보: {len(combined)}개 (A/B:{_n_ab_final} E:{_n_e_final})")
 
+        # 🤝 전략 25: E+A+B (simul_num=12) — library/strategy_sim12.py
+        # 신호일(_sd) = 백테스트: 전 거래일 테이블 / 실전: 당일(장 마감 후 수집) 테이블
+        # 백테스트는 당일 시가로 매수하므로 당일 테이블(종가·등락률)을 보면 안 됨
+        # 진입일 시가 갭 > +2% 제외 (백테스트: 당일 시가 / 실전: 트레이더 매수 시점에서 처리 예정)
+        # 우선순위: E > A > B (E 중복 제거, A 총점>=110, B는 남는 자리)
+        elif self.db_to_realtime_daily_buy_list_num == 25:
+            realtime_daily_buy_list = self._build_buy_list_25(date_rows_today, date_rows_yesterday)
+
         ######################################################################################################################################################################################
         else:
             print(f"{self.simul_num}번 알고리즘에 대한 self.db_to_realtime_daily_buy_list_num 설정이 비었습니다. variable_setting 함수에서 self.db_to_realtime_daily_buy_list_num 을 확인해주세요.")
             sys.exit(1)
         # 실전 모드: 0개여도 테이블을 클리어해 어제 데이터가 남지 않도록 함
         # (트레이더가 date 컬럼으로 collector 실행 여부를 판단하므로 오래된 데이터가 남으면 오동작)
-        if self.db_to_realtime_daily_buy_list_num in (21, 22, 23, 24) and self.op == 'real' and len(realtime_daily_buy_list) == 0:
+        if self.db_to_realtime_daily_buy_list_num in (21, 22, 23, 24, 25) and self.op == 'real' and len(realtime_daily_buy_list) == 0:
             try:
                 if self.is_simul_table_exist(self.db_name, "realtime_daily_buy_list"):
                     self.engine_simulator.execute("DELETE FROM realtime_daily_buy_list")
@@ -2196,10 +2228,10 @@ class simulator_func_mysql:
 
             # 섹션별 스코어 컬럼 주입 (num=21/22/23: row_dict에 이미 저장됨, 나머지: 0)
             score_cols = ['composite_score', 'score_a', 'score_b', 'score_c', 'score_d', 'score_e', 'score_f', 'score_g', 'score_h', 'score_penalty']
-            if self.db_to_realtime_daily_buy_list_num in (21, 22, 23, 24) and isinstance(realtime_daily_buy_list[0], dict):
+            if self.db_to_realtime_daily_buy_list_num in (21, 22, 23, 24, 25) and isinstance(realtime_daily_buy_list[0], dict):
                 for col in score_cols:
                     df_realtime_daily_buy_list[col] = [row.get(col, 0) for row in realtime_daily_buy_list]
-                if self.db_to_realtime_daily_buy_list_num in (22, 23, 24):
+                if self.db_to_realtime_daily_buy_list_num in (22, 23, 24, 25):
                     df_realtime_daily_buy_list['strategy_type'] = [d.get('strategy_type', 'E') for d in realtime_daily_buy_list]
             else:
                 for col in score_cols:
@@ -2259,7 +2291,7 @@ class simulator_func_mysql:
                 # check_item 컬럼에 0 으로 setting
                 df_realtime_daily_buy_list['check_item'] = int(0)
                 # num=21/22/24: row_dict 기반이므로 모든 컬럼(composite_score, strategy_type 포함) DataFrame으로 저장
-                if self.db_to_realtime_daily_buy_list_num in (21, 22, 24):
+                if self.db_to_realtime_daily_buy_list_num in (21, 22, 24, 25):
                     import pandas as pd
                     df_write = pd.DataFrame(realtime_daily_buy_list)
                     df_write['check_item'] = int(0)
@@ -2288,6 +2320,189 @@ class simulator_func_mysql:
                 self.engine_simulator.execute("""
                     DELETE FROM realtime_daily_buy_list 
                 """)
+
+    # buy_list_num=25 (simul_num=12) 매수 목록 생성 — db_to_realtime_daily_buy_list 에서 호출
+    def _build_buy_list_25(self, date_rows_today, date_rows_yesterday):
+        """sim=12 매수 후보 — library/strategy_sim12.py (실전 모의 9개월 기록 검토 반영)
+        우선순위 E > A > B. 신호일 _sd = 실전: 최신 날짜 테이블 / 백테스트: 전 거래일 테이블
+        A: BreakoutV3 >= 110 / B: ReversalV12 >= 77 / 공통 제외: 급등 직후·거래량 급증·고ATR
+        나스닥 게이트: BEAR → A·B 중단, OVERHEAT → A 중단 (데이터 오래되면 경고 후 게이트 미적용)
+        """
+        import pandas as pd
+        from library.strategy_sim12 import (BreakoutStrategyV12, ReversalStrategyV12, common_exclude,
+                                            nasdaq_regime, A_MIN_SCORE, B_MIN_SCORE)
+
+        _sd = date_rows_today if self.op == 'real' else date_rows_yesterday
+        combined = []
+        _e_codes = set()
+        _skip_craw25 = set(getattr(cf, 'sim12_skip_craw', ()))
+        if _sd in getattr(cf, 'sim12_skip_dates', ()):
+            logger.debug(f"[num=25] 손상 신호일 {_sd} — 신규 매수 없음")
+            return []
+
+        # ── ① E (sim=11과 동일 로직, 신호일 기준) ─────────────────────
+        from library.value_strategy_e import ValueStrategyE
+        _bcfg25 = self._load_sell_config()
+        _gate_on25 = _bcfg25.get('e_regime_on', '1') == '1' \
+            if 'e_regime_on' in _bcfg25 else cf.e_regime_gate_on
+        _regime_ok25 = True
+        if _gate_on25:
+            try:
+                _ma_p25 = int(_bcfg25.get('e_regime_ma', getattr(cf, 'e_regime_gate_ma_period', 120)))
+                _k25 = self.engine_daily_craw.execute(
+                    "SELECT close FROM kospi_index WHERE date <= '%s' ORDER BY date DESC LIMIT %d"
+                    % (_sd, _ma_p25)).fetchall()
+                if len(_k25) >= _ma_p25 and float(_k25[0][0]) < sum(float(x[0]) for x in _k25) / float(_ma_p25):
+                    _regime_ok25 = False
+            except Exception:
+                pass
+        if _regime_ok25:
+            for _ec in ValueStrategyE().screen(date_str=_sd, engine_dbl=self.engine_daily_buy_list):
+                if isinstance(_ec, dict):
+                    _ec['strategy_type'] = 'E'
+                    _e_codes.add(_ec.get('code', ''))
+                combined.append(_ec)
+
+        # ── ② 신호 신선도 (실전): 신호일 이후 거래일 데이터가 이미 있으면 날짜 테이블이 밀린 것 → A/B 매수 안 함
+        #    (실전 기록: 신호 다음 거래일을 넘긴 매수 63건 평균 -2.9%)
+        _stale_sig25 = False
+        if self.op == 'real':
+            try:
+                _ref25 = self.engine_daily_craw.execute("SELECT MAX(date) FROM `삼성전자`").fetchone()[0]
+                if _ref25 and str(_ref25)[:8] > str(_sd):
+                    _stale_sig25 = True
+                    logger.warning(f"⚠️ [sim12] 매수 신호 테이블 {_sd} 가 최신 거래일 {str(_ref25)[:8]} 보다 오래됨 → 오늘 A/B 매수 없음")
+                    print(f"⚠️ [sim12] 오래된 신호({_sd}) — A/B 매수 생략")
+            except Exception:
+                pass
+
+        # ── ③ 나스닥 게이트 (nasdaq_index 직접 조회 — 실전은 가장 최근 미국 종가까지)
+        _nq25 = nasdaq_regime(self.engine_daily_craw,
+                              upto_date=None if self.op == 'real' else _sd,
+                              today=self.today if self.op == 'real' else _sd)
+        _f = lambda v: 'NA' if v is None else f"{v * 100:+.2f}%"
+        _nq_msg = (f"[sim12 NASDAQ] {_nq25['regime']} | 5일 {_f(_nq25['n5'])} 1일 {_f(_nq25['n1'])} "
+                   f"| 기준일 {_nq25['last_date']} ({_nq25['lag_days']}일 전)")
+        if _nq25['stale']:
+            logger.warning("⚠️ " + _nq_msg + " — 나스닥 데이터 없음/오래됨: 게이트 미적용으로 매매 계속. collect_nasdaq_index 확인 필요")
+            print("⚠️ " + _nq_msg + " — 데이터 오래됨, 게이트 미적용")
+        elif self.op == 'real':
+            logger.info(_nq_msg)
+            print(_nq_msg)
+        _block_a25 = _nq25['regime'] in ('BEAR', 'OVERHEAT')
+        _block_b25 = _nq25['regime'] == 'BEAR'
+
+        # ── ④ A/B 사전필터 (sim=11과 같은 후보군) ─────────────────────
+        _cands25 = []
+        try:
+            _cands25 = self.engine_daily_buy_list.execute(f"""
+                (SELECT a.* FROM `{_sd}` a
+                 WHERE NOT EXISTS (SELECT null FROM stock_konex b WHERE a.code=b.code)
+                 AND a.close > 0 AND a.close < {self.invest_unit}
+                 AND a.volume > 0 AND a.vol20 > 0
+                 AND a.d1_diff_rate >= 1.5 AND a.vol5 > a.vol20 * 1.2
+                 ORDER BY a.d1_diff_rate DESC LIMIT 150)
+                UNION
+                (SELECT a.* FROM `{_sd}` a
+                 WHERE NOT EXISTS (SELECT null FROM stock_konex b WHERE a.code=b.code)
+                 AND a.close > 0 AND a.close < {self.invest_unit}
+                 AND a.volume > 0 AND a.vol20 > 0
+                 AND a.rsi14 <= 54 AND a.rsi14 >= 25
+                 ORDER BY a.rsi14 ASC LIMIT 150)
+            """).fetchall()
+        except Exception as e:
+            logger.debug(f"[num=25] 사전필터 실패: {e}")
+
+        # 재무: 실전만 사용 (백테스트는 과거 재무 이력이 없어 look-ahead)
+        _fund25 = {}
+        if self.op == 'real':
+            try:
+                _sf25 = self.engine_daily_buy_list.execute(
+                    "SELECT TABLE_NAME FROM information_schema.tables "
+                    "WHERE table_schema = 'daily_buy_list' AND TABLE_NAME LIKE 'sf_2%%' "
+                    f"AND TABLE_NAME <= 'sf_{_sd}' ORDER BY TABLE_NAME DESC LIMIT 1").fetchone()
+                if _sf25:
+                    for _, _fr in pd.read_sql(f"SELECT code, roe, pbr, per, credit_rate FROM `{_sf25[0]}`",
+                                              self.engine_daily_buy_list).iterrows():
+                        _fund25[str(_fr['code']).zfill(6)] = {
+                            'roe': _fr['roe'], 'pbr': _fr['pbr'],
+                            'per': _fr['per'], 'credit_rate': _fr['credit_rate']}
+            except Exception:
+                pass
+
+        _sa25, _sb25 = BreakoutStrategyV12(), ReversalStrategyV12()
+        _a25, _b25 = [], []
+        _excl25 = {}
+        if _stale_sig25 or (_block_a25 and _block_b25):
+            _cands25 = []
+        for _idx25, _row25 in enumerate(_cands25):
+            _code25, _cname25 = _row25['code'], _row25['code_name']
+            if _code25 in _e_codes or _cname25 in _skip_craw25:
+                continue
+            if _idx25 % 10 == 0:
+                print(f"  [num=25] {_idx25+1}/{len(_cands25)} {_cname25}", end='\r', flush=True)
+            try:
+                _df25 = pd.read_sql(
+                    f"SELECT * FROM `{_cname25}` WHERE code = '{_code25}'"
+                    f" AND date <= '{_sd}' ORDER BY date DESC LIMIT 120",
+                    self.engine_daily_craw)
+                if len(_df25) < 30:
+                    continue
+                _df25 = _df25.sort_values('date').reset_index(drop=True)
+            except Exception:
+                continue
+            _rd25 = dict(_row25)
+            _why25 = common_exclude(_rd25, _df25)
+            if _why25:
+                _k25 = _why25.split(' ')[0]
+                _excl25[_k25] = _excl25.get(_k25, 0) + 1
+                continue
+            if not _block_a25:
+                _ra = _sa25.calculate_total_score(_rd25, _df25, None, None)
+                if not _ra['auto_reject'] and _ra['total'] >= A_MIN_SCORE:
+                    _a25.append((_rd25, _ra))
+                    continue
+            if not _block_b25:
+                _rb = _sb25.calculate_total_score(_rd25, _df25, None, _fund25.get(_code25))
+                if not _rb['auto_reject'] and _rb['total'] >= B_MIN_SCORE:
+                    _b25.append((_rd25, _rb))
+
+        # ── ⑤ 진입일 시가 갭 필터 (백테스트 전용 — 실전은 트레이더 매수 시점 open_api.trade 에서 처리)
+        _gap_out = set()
+        _gap_max25 = float(getattr(cf, 'sim12_gap_max', 2.0))
+        if self.op != 'real' and (_a25 or _b25):
+            _codes25 = [r['code'] for r, _ in _a25 + _b25]
+            try:
+                _opens = dict(self.engine_daily_buy_list.execute(
+                    f"SELECT code, open FROM `{date_rows_today}` WHERE code IN ({','.join(repr(c) for c in _codes25)})"
+                ).fetchall())
+                for _r, _ in _a25 + _b25:
+                    _o, _c = _opens.get(_r['code']), _r.get('close')
+                    if _o and _c and (float(_o) / float(_c) - 1) * 100 > _gap_max25:
+                        _gap_out.add(_r['code'])
+            except Exception as e:
+                logger.debug(f"[num=25] 갭 필터 실패: {e}")
+
+        # ── ⑥ A(총점순) → B(총점순)
+        def _put25(lst):
+            n = 0
+            for _r, _s in sorted(lst, key=lambda x: x[1]['total'], reverse=True):
+                if _r['code'] in _gap_out:
+                    continue
+                _r['composite_score'] = int(_s['total'])
+                for _k in ('score_a', 'score_b', 'score_c', 'score_d', 'score_e',
+                           'score_f', 'score_g', 'score_penalty'):
+                    _r[_k] = _s[_k]
+                _r['score_h'] = 0
+                _r['strategy_type'] = _s['strategy_type']
+                combined.append(_r)
+                n += 1
+            return n
+        _na25, _nb25 = _put25(_a25), _put25(_b25)
+        _sum25 = (f"[sim12] 신호일 {_sd} → E{len(_e_codes)} A{_na25} B{_nb25} | 나스닥 {_nq25['regime']}"
+                  f" | 공통제외 {_excl25} | 갭제외 {len(_gap_out)}")
+        logger.info(_sum25) if self.op == 'real' else logger.debug(_sum25)
+        return combined
 
     # 현재의 주가를 all_item_db에 있는 보유한 종목들에 대해서 반영 한다.
     def db_to_all_item_present_price_update(self, code_name, d1_diff_rate, close, open, high, low, volume, clo5, clo10, clo20,
@@ -2324,7 +2539,7 @@ class simulator_func_mysql:
             self.engine_simulator.execute(sql_minmax)
 
         # RSI 추적 + rsi_peak 갱신 (B전략 Top Failure Swing 매도용 + sim=10 TP_OVERHEAT용)
-        if rsi14 is not None and self.simul_num in (5, 6, 10, 11):
+        if rsi14 is not None and self.simul_num in (5, 6, 10, 11, 12):
             try:
                 self.engine_simulator.execute(
                     f"UPDATE all_item_db SET rsi14 = {float(rsi14)}, "
@@ -2455,7 +2670,7 @@ class simulator_func_mysql:
         self.df_all_item.loc[0, 'rsi14'] = 0.0
         self.df_all_item.loc[0, 'rsi_peak'] = 0.0
         self.df_all_item.loc[0, 'sell_reason'] = ''
-        if self.simul_num in (4, 5, 6, 7, 8, 9, 10, 11):
+        if self.simul_num in (4, 5, 6, 7, 8, 9, 10, 11, 12):
             if 'strategy_type' in df.columns:
                 self.df_all_item.loc[0, 'strategy_type'] = df.loc[index, 'strategy_type']
             elif self.simul_num == 4:
@@ -4609,6 +4824,9 @@ class simulator_func_mysql:
             date_rows_today = self.date_rows[i][0]
             # 시뮬레이팅 하기 전의 일자
             date_rows_yesterday = self.date_rows[i - 1][0]
+            # sim=12: 손상 테이블(2026-12-04) 날짜는 건너뜀 — 읽으면 MySQL 크래시 위험
+            if self.simul_num == 12 and date_rows_today in getattr(cf, 'sim12_skip_dates', ()):
+                continue
 
             # self.simul_reset 이 False, 즉 시뮬레이터를 멈춘 지점 부터 실행하기 위한 조건
             if not self.simul_reset and not self.simul_reset_lock:

@@ -153,6 +153,14 @@ def main():
         "ORDER BY table_name ASC"
     ).fetchall()
     date_tables = [str(r[0]) for r in tables]
+    # 선택: --from YYYYMMDD 이후만, --skip 은 쉼표로 구분한 제외 테이블 (예: InnoDB 손상 테이블)
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--from', dest='date_from', default='')
+    ap.add_argument('--skip', default='')
+    args = ap.parse_args()
+    skip_set = {x.strip() for x in args.skip.split(',') if x.strip()}
+    date_tables = [d for d in date_tables if d >= args.date_from and d not in skip_set]
     print(f"  {len(date_tables)}개 날짜 테이블 발견 "
           f"({date_tables[0] if date_tables else '?'} ~ "
           f"{date_tables[-1] if date_tables else '?'})\n")

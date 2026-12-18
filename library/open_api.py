@@ -1123,6 +1123,9 @@ class open_api(QAxWidget):
             # ATR 없는 경우 기존 고정 비율로 폴백
             min_buy_limit = prev_close * self.sf.invest_min_limit_rate
             max_buy_limit = prev_close * self.sf.invest_limit_rate
+        # sim=12: 갭 상승 추격 매수 금지 — 현재가가 전일 종가 +cf.sim12_gap_max% 를 넘으면 범위 밖으로 처리 (E는 예외)
+        if self.simul_num == 12 and strategy_type != 'E':
+            max_buy_limit = min(max_buy_limit, prev_close * (1 + float(getattr(cf, 'sim12_gap_max', 2.0)) / 100))
         # 현재가가 매수 가격 최저 범위와 매수 가격 최고 범위 안에 들어와 있다면 매수 한다.
         if min_buy_limit < current_price < max_buy_limit:
             buy_num = self.buy_num_count(self.invest_unit, int(current_price))
@@ -1228,6 +1231,10 @@ class open_api(QAxWidget):
                     self.get_today_buy_list_strategy_type = str(self.sf.df_realtime_daily_buy_list.loc[i, 'strategy_type'] or '')
                 except Exception:
                     self.get_today_buy_list_strategy_type = ''
+                # sim=12: 09:05 전에는 A/B 매수 보류 (check_item 을 건드리지 않아 09:05 이후 다시 시도). E는 예외
+                if self.simul_num == 12 and self.get_today_buy_list_strategy_type != 'E' \
+                        and QTime.currentTime() < QTime(9, 5, 0):
+                    continue
                 # 매수 하기 전에 해당 종목의 check_item을 1로 변경. 즉, 이미 매수 했으니까 다시 매수 하지말라고 체크 하는 로직
                 sql = "UPDATE realtime_daily_buy_list SET check_item='%s' WHERE code='%s'"
                 self.engine_JB.execute(sql % (1, self.get_today_buy_list_code))

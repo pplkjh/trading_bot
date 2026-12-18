@@ -79,6 +79,11 @@ class daily_buy_list():
             )
             if len(nq) < 6 or len(sx) < 2:
                 return {}
+            # 수집이 멈추면 마지막 값이 모든 날짜에 복사된다(2026-06-12~12월 실제 발생) → 경고
+            _last = str(nq['date'].iloc[-1])[:8]
+            _lag = (datetime.datetime.now() - datetime.datetime.strptime(_last, '%Y%m%d')).days
+            if _lag > 5:
+                logger.warning(f"⚠️ nasdaq_index 마지막 날짜 {_last} ({_lag}일 전) — NASDAQ 데이터 정지 의심, collect_nasdaq_index 확인 필요")
             nq['n1'] = nq['close'].pct_change(1).fillna(0)
             nq['n5'] = nq['close'].pct_change(5).fillna(0)
             sx['s1'] = sx['close'].pct_change(1).fillna(0)

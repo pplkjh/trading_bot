@@ -591,6 +591,8 @@ class TraderAdvanced(QMainWindow):
         """
         self.current_time = QTime.currentTime()
 
+        # sim=12 의 09:05 전 A/B 매수 보류는 open_api.auto_trade_stock 에서 종목별로 처리 (E 예외)
+
         if self.current_time < self.buy_end_time:
             self._buy_end_logged = False  # 매수 가능 시간엔 플래그 초기화
             return True
